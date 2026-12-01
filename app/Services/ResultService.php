@@ -306,6 +306,128 @@ class ResultService
         return $this->overallPositionCache[$cacheKey] = $result;
     }
 
+    /**
+     * Every student's term result for a whole class in one go — the same figures
+     * as computeStudentTermResult(), but loaded with two queries and ranked in
+     * memory instead of querying once per student and per subject. Used by the
+     * report comments page and the class report-card bundle, where doing it
+     * student by student made a big class take minutes.
+     *
+     * Returns [student_id => result array]. Students with no scores are not in
+     * the list; use emptyResult() for them.
+     */
+    public function computeClassTermResults(int $schoolClassId, int $termId): array
+    {
+        $scores = SubjectScore::where('school_class_id', $schoolClassId)
+            ->where('term_id', $termId)
+            ->with('subject')
+            ->orderBy('id')
+            ->get();
+
+        if ($scores->isEmpty()) {
+            return [];
+        }
+
+        $classSubjectCount = SchoolClass::find($schoolClassId)?->subjects()->count() ?? 0;
+
+        // Each score's own result, computed once.
+        $computed = [];
+        foreach ($scores as $score) {
+            $computed[$score->id] = $this->computeSubjectResult($score);
+        }
+
+        // Position in each subject (ties share a position — same rule as computeSubjectPositions).
+        $subjectPositions = [];
+        foreach ($scores->groupBy('subject_id') as $subjectId => $rows) {
+            $ranked = $rows
+                ->map(fn ($s) => ['student_id' => (int) $s->student_id, 'total_score' => $computed[$s->id]['total_score']])
+                ->sortByDesc('total_score')
+                ->values();
+
+            $position = 0;
+            $lastScore = null;
+            $rank = 0;
+            $map = [];
+            foreach ($ranked as $row) {
+                $position++;
+                if ($row['total_score'] !== $lastScore) {
+                    $rank = $position;
+                    $lastScore = $row['total_score'];
+                }
+                $map[$row['student_id']] = $rank;
+            }
+            $subjectPositions[(int) $subjectId] = ['positions' => $map, 'size' => count($map)];
+        }
+
+        // Overall totals and position (same rule as computeOverallPosition).
+        $byStudent = $scores->groupBy('student_id');
+        $totals = $byStudent->map(function ($studentScores, $studentId) use ($computed, $classSubjectCount) {
+            $grandTotal = round($studentScores->sum(fn ($s) => $computed[$s->id]['total_score']), 1);
+            $denominator = $classSubjectCount > 0 ? $classSubjectCount : $studentScores->count();
+
+            return [
+                'student_id' => (int) $studentId,
+                'grand_total' => $grandTotal,
+                'average' => $denominator > 0 ? round($grandTotal / $denominator, 1) : null,
+            ];
+        })->sortByDesc('grand_total')->values();
+
+        $position = 0;
+        $lastTotal = null;
+        $rank = 0;
+        $overall = [];
+        foreach ($totals as $row) {
+            $position++;
+            if ($row['grand_total'] !== $lastTotal) {
+                $rank = $position;
+                $lastTotal = $row['grand_total'];
+            }
+            $overall[$row['student_id']] = $row + ['position' => $rank];
+        }
+
+        $results = [];
+        foreach ($byStudent as $studentId => $studentScores) {
+            $studentId = (int) $studentId;
+            $subjects = $studentScores->map(function ($score) use ($computed, $subjectPositions, $studentId) {
+                $info = $subjectPositions[(int) $score->subject_id];
+
+                return array_merge($computed[$score->id], [
+                    'subject_name' => $score->subject->name,
+                    'position_in_subject' => $info['positions'][$studentId] ?? null,
+                    'class_size' => $info['size'],
+                    'teacher_comment' => $score->teacher_comment,
+                ]);
+            })->values();
+
+            $own = $overall[$studentId] ?? null;
+            $results[$studentId] = [
+                'student_id' => $studentId,
+                'term_id' => $termId,
+                'subjects' => $subjects,
+                'grand_total' => $own['grand_total'] ?? round($subjects->sum('total_score'), 1),
+                'overall_average' => $own['average'] ?? null,
+                'overall_position' => $own['position'] ?? null,
+                'class_size' => count($overall),
+            ];
+        }
+
+        return $results;
+    }
+
+    /** Result shape for a student who has no scores yet. */
+    public function emptyResult(int $studentId, int $termId, int $classSize = 0): array
+    {
+        return [
+            'student_id' => $studentId,
+            'term_id' => $termId,
+            'subjects' => collect(),
+            'grand_total' => 0,
+            'overall_average' => null,
+            'overall_position' => null,
+            'class_size' => $classSize,
+        ];
+    }
+
     // ---- internals ----
 
     protected function weightedComponent(?float $score, ?float $max, int $weight): float

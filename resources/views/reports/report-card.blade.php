@@ -30,6 +30,11 @@
 
         .draft-banner { text-align: center; color: #b45309; background: #fef3c7; padding: 6px; margin-bottom: 12px; font-size: 10px; font-weight: bold; }
 
+        .remark-box { border: 1px solid #ccc; padding: 8px 10px; margin-bottom: 10px; }
+        .remark-box .label { font-size: 9px; color: #555; text-transform: uppercase; margin-bottom: 3px; }
+        .remark-box .text { font-size: 11px; line-height: 1.45; }
+        .dates-table { width: 100%; margin-bottom: 6px; }
+        .dates-table td { padding: 3px 0; font-size: 11px; }
         .footer { margin-top: 30px; font-size: 9px; color: #777; text-align: center; }
     </style>
 </head>
@@ -123,6 +128,26 @@
                     {{ $attendance['attendance_percentage'] ?? '—' }}{{ $attendance['attendance_percentage'] !== null ? '%' : '' }}
                 </div>
             </td>
+        </tr>
+    </table>
+
+    @if(!empty($principalComment))
+        <div class="remark-box">
+            <div class="label">Principal's Remark</div>
+            <div class="text">{{ $principalComment }}</div>
+        </div>
+    @endif
+
+    @php
+        // "School closes" is the date the principal set; if none was set, the term's own end date.
+        $closingDate = $term->closing_date ?? $term->end_date;
+    @endphp
+    <table class="dates-table">
+        <tr>
+            <td class="info-label">School closes</td>
+            <td><strong>{{ $closingDate ? $closingDate->format('l, d F Y') : '—' }}</strong></td>
+            <td class="info-label">Next term begins</td>
+            <td><strong>{{ $term->next_term_begins ? $term->next_term_begins->format('l, d F Y') : 'To be announced' }}</strong></td>
         </tr>
     </table>
 

@@ -170,9 +170,12 @@ class ReportCardController extends Controller
         $zip = new ZipArchive;
         $zip->open($zipFullPath, ZipArchive::CREATE | ZipArchive::OVERWRITE);
 
+        // Class-wide data is loaded once, not once per student.
+        set_time_limit(300);
+        $bundle = app(\App\Services\ReportCardBundleService::class);
+        $context = $bundle->context($schoolClassId, $termId);
         foreach ($students as $student) {
-            $pdfOutput = $this->pdfService->build($student->id, $termId)->output();
-            $zip->addFromString(str($student->full_name)->slug().'.pdf', $pdfOutput);
+            $zip->addFromString($bundle->entryName($zip, $student), $bundle->pdfFor($student, $context));
         }
 
         $zip->close();

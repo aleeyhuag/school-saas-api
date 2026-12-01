@@ -9,6 +9,8 @@ use App\Models\SchoolClass;
 use App\Models\TeacherAssignment;
 use App\Models\TermResultApproval;
 use App\Services\AuditLogService;
+use App\Services\ReportCardBundleService;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Storage;
@@ -122,15 +124,33 @@ class ExportController extends Controller
             ]);
         }
 
+        $studentIds = \App\Models\Student::where('school_class_id', $schoolClassId)
+            ->orderBy('last_name')->orderBy('first_name')
+            ->pluck('id')
+            ->all();
+
+        if (! $studentIds) {
+            throw ValidationException::withMessages([
+                'school_class_id' => ['This class has no students yet.'],
+            ]);
+        }
+
+        // Built in short slices while the page checks progress (see
+        // ReportCardBundleService) — nothing heavy happens in this request.
         $export = Export::create([
             'school_id' => $schoolClass->school_id,
             'user_id' => $user->id,
             'type' => 'report_card_class_bulk',
-            'params' => ['school_class_id' => $schoolClassId, 'term_id' => $termId],
-            'status' => 'queued',
+            'params' => [
+                'school_class_id' => $schoolClassId,
+                'term_id' => $termId,
+                'student_ids' => $studentIds,
+                'done' => 0,
+                'total' => count($studentIds),
+                'chunked' => true,
+            ],
+            'status' => 'processing',
         ]);
-
-        $export = $this->processExport($export);
 
         return response()->json($export, 202);
     }
@@ -146,6 +166,24 @@ class ExportController extends Controller
     public function show(Export $export)
     {
         $this->authorizeAccess($export);
+
+        // A class report-card bundle is built a few students at a time: every
+        // progress check from its owner does the next slice of work.
+        if (
+            $export->status === 'processing'
+            && ($export->params['chunked'] ?? false)
+            && $export->user_id === Auth::id()
+        ) {
+            $lock = Cache::lock('export-advance-'.$export->id, 60);
+            if ($lock->get()) {
+                try {
+                    set_time_limit(60);
+                    $export = app(ReportCardBundleService::class)->advance($export);
+                } finally {
+                    $lock->release();
+                }
+            }
+        }
 
         return $export;
     }

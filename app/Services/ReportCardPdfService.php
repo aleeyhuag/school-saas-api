@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\ReportCardComment;
 use App\Models\Student;
 use App\Models\Term;
 use App\Models\TermResultApproval;
@@ -22,12 +23,21 @@ class ReportCardPdfService
         protected AttendanceService $attendanceService,
     ) {}
 
-    public function build(int $studentId, int $termId)
-    {
-        $student = Student::with('schoolClass', 'school')->findOrFail($studentId);
-        $term = Term::with('academicSession')->findOrFail($termId);
+    /** School logos already converted for embedding — reused for every card in a class bundle. */
+    protected array $logoCache = [];
 
-        $result = $this->resultService->computeStudentTermResult(
+    /**
+     * $prefetch lets a caller that builds many cards (the class bundle) hand in what it
+     * already loaded once for the whole class, instead of this method re-querying it
+     * for every student. Keys: student, term, result, approved, principal_comment.
+     * Called with no $prefetch it behaves exactly as before.
+     */
+    public function build(int $studentId, int $termId, array $prefetch = [])
+    {
+        $student = $prefetch['student'] ?? Student::with('schoolClass', 'school')->findOrFail($studentId);
+        $term = $prefetch['term'] ?? Term::with('academicSession')->findOrFail($termId);
+
+        $result = $prefetch['result'] ?? $this->resultService->computeStudentTermResult(
             $studentId,
             $student->school_class_id,
             $termId
@@ -35,19 +45,38 @@ class ReportCardPdfService
 
         $attendance = $this->attendanceService->summaryFor($studentId, $termId);
 
-        $isApproved = TermResultApproval::where('school_class_id', $student->school_class_id)
+        $isApproved = $prefetch['approved'] ?? TermResultApproval::where('school_class_id', $student->school_class_id)
             ->where('term_id', $termId)
             ->exists();
+
+        // Only a remark the principal has APPLIED is printed.
+        $principalComment = array_key_exists('principal_comment', $prefetch)
+            ? $prefetch['principal_comment']
+            : ReportCardComment::where('student_id', $studentId)
+                ->where('term_id', $termId)
+                ->where('is_applied', true)
+                ->value('comment');
 
         return Pdf::loadView('reports.report-card', [
             'student' => $student,
             'school' => $student->school,
-            'schoolLogoDataUri' => $this->schoolLogoDataUri($student->school),
+            'schoolLogoDataUri' => $this->cachedLogo($student->school),
             'term' => $term,
             'result' => $result,
             'attendance' => $attendance,
             'isApproved' => $isApproved,
+            'principalComment' => $principalComment,
         ])->setPaper('a4', 'portrait');
+    }
+
+    protected function cachedLogo($school): ?string
+    {
+        $key = $school->id;
+        if (! array_key_exists($key, $this->logoCache)) {
+            $this->logoCache[$key] = $this->schoolLogoDataUri($school);
+        }
+
+        return $this->logoCache[$key];
     }
 
     /**

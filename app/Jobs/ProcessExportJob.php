@@ -201,9 +201,10 @@ class ProcessExportJob implements ShouldQueue
         $zip = new ZipArchive;
         $zip->open($fullPath, ZipArchive::CREATE | ZipArchive::OVERWRITE);
 
+        $bundle = app(\App\Services\ReportCardBundleService::class);
+        $context = $bundle->context($schoolClassId, $termId);
         foreach ($students as $student) {
-            $pdfOutput = $pdfService->build($student->id, $termId)->output();
-            $zip->addFromString(str($student->full_name)->slug().'.pdf', $pdfOutput);
+            $zip->addFromString($bundle->entryName($zip, $student), $bundle->pdfFor($student, $context));
         }
 
         $zip->close();
