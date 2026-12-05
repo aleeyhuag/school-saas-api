@@ -22,11 +22,24 @@ class SchoolResultsExport implements WithMultipleSheets
 
     public function sheets(): array
     {
-        $sheets = $this->includedClasses
-            ->map(fn ($class) => new ClassResultSheetExport(
-                $class, $this->termId, $this->resultService, $this->attendanceService
-            ))
-            ->all();
+        // Two classes can end up with the same (shortened) sheet name, which Excel
+        // does not allow — keep every name unique.
+        $used = ['not yet approved'];
+        $sheets = [];
+        foreach ($this->includedClasses as $class) {
+            $base = ClassResultSheetExport::safeTitle($class->full_name);
+            $title = $base;
+            $n = 2;
+            while (in_array(mb_strtolower($title), $used, true)) {
+                $suffix = ' '.$n++;
+                $title = mb_substr($base, 0, 31 - mb_strlen($suffix)).$suffix;
+            }
+            $used[] = mb_strtolower($title);
+
+            $sheets[] = new ClassResultSheetExport(
+                $class, $this->termId, $this->resultService, $this->attendanceService, $title
+            );
+        }
 
         if (! empty($this->skippedClassNames)) {
             $sheets[] = new SkippedClassesSheetExport($this->skippedClassNames);

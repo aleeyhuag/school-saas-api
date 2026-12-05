@@ -27,6 +27,7 @@ class ClassResultSheetExport implements FromArray, WithHeadings, WithTitle
         protected int $termId,
         protected ResultService $resultService,
         protected AttendanceService $attendanceService,
+        protected ?string $sheetTitle = null,
     ) {
         $this->subjects = $this->schoolClass->subjects()->orderBy('name')->get()->all();
     }
@@ -39,9 +40,20 @@ class ClassResultSheetExport implements FromArray, WithHeadings, WithTitle
 
     public function title(): string
     {
-        // Excel sheet titles are capped at 31 chars and can't contain
-        // some symbols — keep it short and safe.
-        return str($this->schoolClass->full_name)->limit(28, '')->__toString();
+        return $this->sheetTitle ?? self::safeTitle($this->schoolClass->full_name);
+    }
+
+    /**
+     * Excel sheet names: at most 31 characters, and none of \ / ? * [ ] :
+     * A class called "JSS 1/A" used to make the WHOLE workbook fail to build.
+     */
+    public static function safeTitle(string $name): string
+    {
+        $clean = str_replace(['\\', '/', '?', '*', '[', ']', ':'], ' ', $name);
+        $clean = trim(preg_replace('/\s+/', ' ', $clean), " '");
+        $clean = mb_substr($clean, 0, 28);
+
+        return $clean !== '' ? $clean : 'Class';
     }
 
     public function headings(): array
@@ -77,6 +89,9 @@ class ClassResultSheetExport implements FromArray, WithHeadings, WithTitle
             ->get()
             ->groupBy('student_id');
 
+        // Attendance for the whole class in one query (not one per student).
+        $attendanceByStudent = $this->attendanceService->summariesFor($students->pluck('id')->all(), $this->termId);
+
         $rows = [];
 
         foreach ($students as $student) {
@@ -104,7 +119,7 @@ class ClassResultSheetExport implements FromArray, WithHeadings, WithTitle
             }
 
             $studentOverall = $overall->get($student->id);
-            $attendance = $this->attendanceService->summaryFor($student->id, $this->termId);
+            $attendance = $attendanceByStudent[$student->id] ?? null;
 
             $row[] = $studentOverall['grand_total'] ?? '—';
             $row[] = $studentOverall['average'] ?? '—';

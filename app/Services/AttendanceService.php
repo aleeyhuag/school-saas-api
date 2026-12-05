@@ -14,6 +14,42 @@ use App\Models\Attendance;
  */
 class AttendanceService
 {
+    /**
+     * summaryFor() for many students with ONE query instead of one each — used by
+     * the Excel export, where a school-wide sheet made hundreds of separate queries.
+     *
+     * @param  int[]  $studentIds
+     * @return array<int, array{total_days_marked: int, attendance_percentage: float|null}>
+     */
+    public function summariesFor(array $studentIds, int $termId): array
+    {
+        if ($studentIds === []) {
+            return [];
+        }
+
+        $rows = Attendance::whereIn('student_id', $studentIds)
+            ->where('term_id', $termId)
+            ->whereNull('subject_id')
+            ->selectRaw('student_id, status, count(*) as total')
+            ->groupBy('student_id', 'status')
+            ->get()
+            ->groupBy('student_id');
+
+        $summaries = [];
+        foreach ($rows as $studentId => $statuses) {
+            $counts = $statuses->pluck('total', 'status');
+            $totalDays = (int) $counts->sum();
+            $present = (int) $counts->get('present', 0) + (int) $counts->get('late', 0);
+
+            $summaries[(int) $studentId] = [
+                'total_days_marked' => $totalDays,
+                'attendance_percentage' => $totalDays > 0 ? round(($present / $totalDays) * 100, 1) : null,
+            ];
+        }
+
+        return $summaries;
+    }
+
     public function summaryFor(int $studentId, int $termId): array
     {
         $counts = Attendance::where('student_id', $studentId)

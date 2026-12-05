@@ -30,6 +30,9 @@ class ResultExportController extends Controller
 
     public function export()
     {
+        // A whole-school workbook can take a while to build.
+        set_time_limit(300);
+
         request()->validate([
             'term_id' => ['required', 'integer', Rule::exists('terms', 'id')->where('school_id', Auth::user()->school_id)],
             'scope' => ['required', 'in:school,class'],
