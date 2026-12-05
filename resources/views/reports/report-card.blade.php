@@ -131,6 +131,8 @@
         </tr>
     </table>
 
+    @include('reports._traits-table')
+
     @if(!empty($principalComment))
         <div class="remark-box">
             <div class="label">Principal's Remark</div>

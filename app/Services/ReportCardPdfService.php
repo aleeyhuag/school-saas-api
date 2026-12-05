@@ -21,6 +21,7 @@ class ReportCardPdfService
     public function __construct(
         protected ResultService $resultService,
         protected AttendanceService $attendanceService,
+        protected ReportTraitService $traits,
     ) {}
 
     /** School logos already converted for embedding — reused for every card in a class bundle. */
@@ -29,7 +30,8 @@ class ReportCardPdfService
     /**
      * $prefetch lets a caller that builds many cards (the class bundle) hand in what it
      * already loaded once for the whole class, instead of this method re-querying it
-     * for every student. Keys: student, term, result, approved, principal_comment.
+     * for every student. Keys: student, term, result, approved, principal_comment,
+     * template (the school's report-card style), traits (this student's skills & behaviour).
      * Called with no $prefetch it behaves exactly as before.
      */
     public function build(int $studentId, int $termId, array $prefetch = [])
@@ -57,7 +59,14 @@ class ReportCardPdfService
                 ->where('is_applied', true)
                 ->value('comment');
 
-        return Pdf::loadView('reports.report-card', [
+        // Patch 13: the school's chosen style, its skills & behaviour ratings and grading key.
+        $schoolId = (int) $student->school_id;
+        $template = $prefetch['template'] ?? $this->traits->templateFor($schoolId);
+        $traitGroups = array_key_exists('traits', $prefetch)
+            ? $prefetch['traits']
+            : $this->traits->groupsForStudent($schoolId, $studentId, $termId);
+
+        return Pdf::loadView($this->traits->viewFor($template), [
             'student' => $student,
             'school' => $student->school,
             'schoolLogoDataUri' => $this->cachedLogo($student->school),
@@ -66,6 +75,9 @@ class ReportCardPdfService
             'attendance' => $attendance,
             'isApproved' => $isApproved,
             'principalComment' => $principalComment,
+            'traitGroups' => $traitGroups,
+            'ratingScale' => ReportTraitService::RATING_SCALE,
+            'gradeKey' => $this->traits->gradeKeyFor($schoolId),
         ])->setPaper('a4', 'portrait');
     }
 

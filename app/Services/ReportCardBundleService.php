@@ -30,19 +30,25 @@ class ReportCardBundleService
     public function __construct(
         protected ReportCardPdfService $pdf,
         protected ResultService $results,
+        protected ReportTraitService $traits,
     ) {}
 
     /** What is shared by every card in the class, loaded once. */
     public function context(int $schoolClassId, int $termId): array
     {
         $results = $this->results->computeClassTermResults($schoolClassId, $termId);
+        $students = Student::with('schoolClass', 'school')
+            ->where('school_class_id', $schoolClassId)
+            ->orderBy('last_name')->orderBy('first_name')
+            ->get();
+        $schoolId = (int) ($students->first()?->school_id ?? 0);
 
         return [
             'term' => Term::with('academicSession')->findOrFail($termId),
-            'students' => Student::with('schoolClass', 'school')
-                ->where('school_class_id', $schoolClassId)
-                ->orderBy('last_name')->orderBy('first_name')
-                ->get(),
+            'students' => $students,
+            // Patch 13: the school's style and every student's skills & behaviour, loaded once.
+            'template' => $schoolId ? $this->traits->templateFor($schoolId) : 'classic',
+            'traits' => $schoolId ? $this->traits->groupsForClass($schoolId, $schoolClassId, $termId) : [],
             'results' => $results,
             'comments' => ReportCardComment::where('school_class_id', $schoolClassId)
                 ->where('term_id', $termId)
@@ -65,6 +71,8 @@ class ReportCardBundleService
                 ?? $this->results->emptyResult($student->id, $context['term']->id, count($context['results'])),
             'approved' => $context['approved'],
             'principal_comment' => $context['comments'][$student->id] ?? null,
+            'template' => $context['template'] ?? 'classic',
+            'traits' => $context['traits'][$student->id] ?? [],
         ])->output();
     }
 
