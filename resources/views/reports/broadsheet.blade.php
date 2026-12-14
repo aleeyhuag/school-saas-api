@@ -19,6 +19,7 @@
         table.sheet td.name { text-align: left; padding-left: 4px; white-space: nowrap; }
         table.sheet tr.avg td { background: #f7f7f7; font-weight: bold; }
         .strong { font-weight: bold; }
+        .fail { color: #B91C1C; font-weight: bold; }
         .footer { margin-top: 8px; font-size: 8px; color: #777; }
     </style>
 </head>
@@ -47,8 +48,8 @@
                 <tr>
                     <td>{{ $i + 1 }}</td>
                     <td class="name">{{ $row['name'] }}</td>
-                    @foreach($row['scores'] as $score)
-                        <td>{{ $score === null ? '—' : $score }}</td>
+                    @foreach($row['scores'] as $cell)
+                        <td class="{{ $cell['fail'] ? 'fail' : '' }}">{{ $cell['value'] === null ? '—' : $cell['value'] }}</td>
                     @endforeach
                     <td class="strong">{{ $row['grand_total'] ?? '—' }}</td>
                     <td>{{ $row['average'] ?? '—' }}</td>
@@ -70,6 +71,6 @@
         </tbody>
     </table>
 
-    <div class="footer">Generated on {{ now()->format('d M Y') }} — {{ $school->name }}</div>
+    <div class="footer"><span class="fail">Red</span> = failed that subject (grade F). &middot; Generated on {{ now()->format('d M Y') }} — {{ $school->name }}</div>
 </body>
 </html>

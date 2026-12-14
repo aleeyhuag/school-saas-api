@@ -57,6 +57,15 @@ class ReportTraitService
 
     protected array $gradeKeyCache = [];
 
+    /**
+     * Is this a failing grade? Any grade that starts with F (F, F9 …) — red on report cards,
+     * the broadsheet and the Excel result sheet. Grades like A, B, C, D, E, P are not.
+     */
+    public static function isFailGrade(?string $grade): bool
+    {
+        return $grade !== null && str_starts_with(strtoupper(trim($grade)), 'F');
+    }
+
     public function scaleForApi(): array
     {
         $out = [];
@@ -118,6 +127,60 @@ class ReportTraitService
         }
 
         return $this->gradeKeyCache[$schoolId];
+    }
+
+    /**
+     * How tightly to set a report card so it always fits on ONE A4 page.
+     *
+     * Estimates the card's height in px (at normal size) from what is printed on it:
+     * subject rows (a long teacher comment wraps onto extra lines), the skills grid,
+     * the principal's remark, the draft banner, and — for the Tick-style card only —
+     * the grading key, summary boxes and signature lines. Returns 'normal',
+     * 'compact' or 'tight'; _card-fit.blade.php shrinks fonts, padding and margins
+     * to match. The thresholds were measured with the real Dompdf renderer:
+     * normal fits up to ~10 subjects (Tick-style ~8), compact ~20, tight ~30,
+     * each with the default 14 skills items, a principal's remark and some long comments.
+     */
+    public function densityFor(string $template, array $result, array $traitGroups, ?string $principalRemark, bool $approved): string
+    {
+        // Roughly how many characters of a teacher comment fit on one line in each style.
+        // The Tick-style card prints the grade's remark word instead of the comment.
+        $charsPerLine = match ($template) {
+            'tick' => PHP_INT_MAX,
+            'comment' => 60,
+            default => 40,
+        };
+
+        $lines = 0;
+        foreach (($result['subjects'] ?? []) as $subject) {
+            $comment = (string) ($subject['teacher_comment'] ?? '');
+            $lines += 1 + (int) floor(mb_strlen($comment) / $charsPerLine);
+        }
+        $lines = max($lines, 1);
+
+        $estimate = 340 + $lines * 25;
+        if (! empty($traitGroups)) {
+            $estimate += 75 + max(array_map('count', $traitGroups)) * 23;
+        }
+        if (! empty($principalRemark)) {
+            // The remark box is full width: about 85 characters per line.
+            $estimate += 70 + 16 * max(0, (int) ceil(mb_strlen($principalRemark) / 85) - 1);
+        }
+        if (! $approved) {
+            $estimate += 32;
+        }
+        // Fixed blocks each style prints below the table (measured on the real renderer).
+        $estimate += match ($template) {
+            'tick' => 205,    // grading key, summary boxes, signature lines and image
+            'comment' => 200, // principal's signature block + attendance box + single-column skills list
+            default => 90,    // principal's signature block
+        };
+
+        if ($estimate <= 1100) {
+            return 'normal';
+        }
+
+        return $estimate <= 1400 ? 'compact' : 'tight';
     }
 
     /** Gives a brand-new school the usual list of traits so nobody starts from a blank page. */

@@ -36,6 +36,7 @@
         .dates-table { width: 100%; margin-bottom: 6px; }
         .dates-table td { padding: 3px 0; font-size: 11px; }
         .footer { margin-top: 30px; font-size: 9px; color: #777; text-align: center; }
+        @include('reports._card-fit')
     </style>
 </head>
 <body>
@@ -94,13 +95,14 @@
         </thead>
         <tbody>
             @forelse($result['subjects'] as $s)
+                @php $failed = \App\Services\ReportTraitService::isFailGrade($s['grade'] ?? null); @endphp
                 <tr>
                     <td>{{ $s['subject_name'] }}</td>
                     @foreach($components as $component)
                         <td class="num">{{ ($s[$component['key']]['score'] ?? null) === null ? '—' : $s[$component['key']]['weighted'] }}</td>
                     @endforeach
-                    <td class="num"><strong>{{ $s['total_score'] }}</strong></td>
-                    <td class="num">{{ $s['grade'] ?? '—' }}</td>
+                    <td class="num{{ $failed ? ' fail' : '' }}"><strong>{{ $s['total_score'] }}</strong></td>
+                    <td class="num{{ $failed ? ' fail' : '' }}">{{ $s['grade'] ?? '—' }}</td>
                     <td class="num">{{ $s['position_in_subject'] ?? '—' }} / {{ $s['class_size'] ?? '—' }}</td>
                     <td>{{ $s['teacher_comment'] ?? '—' }}</td>
                 </tr>
@@ -152,6 +154,8 @@
             <td><strong>{{ $term->next_term_begins ? $term->next_term_begins->format('l, d F Y') : 'To be announced' }}</strong></td>
         </tr>
     </table>
+
+    @include('reports._signature-block')
 
     <div class="footer">
         Generated on {{ now()->format('d M Y') }} — {{ $school->name }}

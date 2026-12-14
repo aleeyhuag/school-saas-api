@@ -16,6 +16,7 @@
         .attendance-box { border: 1px solid #ccc; background: {{ $soft }}; padding: 7px 10px; margin-bottom: 12px; }
         .attendance-box .label { font-size: 9px; color: #555; text-transform: uppercase; }
         .attendance-box .value { font-size: 15px; font-weight: bold; color: {{ $accent }}; }
+        @include('reports._card-fit')
     </style>
 </head>
 <body>
@@ -31,9 +32,10 @@
         </thead>
         <tbody>
             @forelse($result['subjects'] as $s)
+                @php $failed = \App\Services\ReportTraitService::isFailGrade($s['grade'] ?? null); @endphp
                 <tr>
                     <td>{{ $s['subject_name'] }}</td>
-                    <td class="grade-pill">{{ $s['grade'] ?? '—' }}</td>
+                    <td class="grade-pill{{ $failed ? ' fail' : '' }}">{{ $s['grade'] ?? '—' }}</td>
                     <td>{{ !empty($s['teacher_comment']) ? $s['teacher_comment'] : ($remarks->get($s['grade'] ?? '') ?? '—') }}</td>
                 </tr>
             @empty
@@ -70,6 +72,8 @@
             <td><strong>{{ $term->next_term_begins ? $term->next_term_begins->format('l, d F Y') : 'To be announced' }}</strong></td>
         </tr>
     </table>
+
+    @include('reports._signature-block')
 
     <div class="footer">Generated on {{ now()->format('d M Y') }} — {{ $school->name }}</div>
 </body>

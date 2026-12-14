@@ -6,10 +6,14 @@ use App\Models\SchoolClass;
 use App\Models\Student;
 use App\Models\SubjectScore;
 use App\Services\AttendanceService;
+use App\Services\ReportTraitService;
 use App\Services\ResultService;
 use Maatwebsite\Excel\Concerns\FromArray;
+use Maatwebsite\Excel\Concerns\WithEvents;
 use Maatwebsite\Excel\Concerns\WithHeadings;
 use Maatwebsite\Excel\Concerns\WithTitle;
+use Maatwebsite\Excel\Events\AfterSheet;
+use PhpOffice\PhpSpreadsheet\Cell\Coordinate;
 
 /**
  * One sheet per class. Wide format: one row per student, with a full
@@ -18,9 +22,12 @@ use Maatwebsite\Excel\Concerns\WithTitle;
  * the underlying components, not just the final total), not just a
  * quick summary.
  */
-class ClassResultSheetExport implements FromArray, WithHeadings, WithTitle
+class ClassResultSheetExport implements FromArray, WithHeadings, WithTitle, WithEvents
 {
     protected array $subjects;
+
+    /** Spreadsheet positions [rowIndex, columnIndex] (0-based, within array()) of Total/Grade cells that are an F — shown in red. */
+    protected array $failCells = [];
 
     public function __construct(
         protected SchoolClass $schoolClass,
@@ -76,8 +83,25 @@ class ClassResultSheetExport implements FromArray, WithHeadings, WithTitle
         return $headings;
     }
 
+    public function registerEvents(): array
+    {
+        return [
+            // Runs after the rows are written: red, bold Total + Grade cells for every F.
+            AfterSheet::class => function (AfterSheet $event) {
+                foreach ($this->failCells as [$rowIndex, $columnIndex]) {
+                    $cell = Coordinate::stringFromColumnIndex($columnIndex + 1).($rowIndex + 2); // row 1 = headings
+                    $font = $event->sheet->getDelegate()->getStyle($cell)->getFont();
+                    $font->setBold(true);
+                    $font->getColor()->setARGB('FFB91C1C');
+                }
+            },
+        ];
+    }
+
     public function array(): array
     {
+        $this->failCells = [];
+
         $students = Student::where('school_class_id', $this->schoolClass->id)
             ->orderBy('first_name')
             ->get();
@@ -116,6 +140,12 @@ class ClassResultSheetExport implements FromArray, WithHeadings, WithTitle
                 }
                 $row[] = $computed['total_score'];
                 $row[] = $computed['grade'] ?? '—';
+
+                if (ReportTraitService::isFailGrade($computed['grade'] ?? null)) {
+                    // The Total and Grade cells just added are the last two in this row.
+                    $this->failCells[] = [count($rows), count($row) - 2];
+                    $this->failCells[] = [count($rows), count($row) - 1];
+                }
             }
 
             $studentOverall = $overall->get($student->id);

@@ -8,6 +8,7 @@ use App\Models\Student;
 use App\Models\TeacherAssignment;
 use App\Models\Term;
 use App\Models\TermResultApproval;
+use App\Services\ReportTraitService;
 use App\Services\ResultService;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Support\Facades\Auth;
@@ -58,7 +59,11 @@ class BroadsheetController extends Controller
 
             return [
                 'name' => $student->full_name,
-                'scores' => $subjectNames->map(fn ($n) => $byName->get($n)['total_score'] ?? null)->all(),
+                // Each cell: the total score, and whether that subject's grade is a fail (shown in red).
+                'scores' => $subjectNames->map(fn ($n) => [
+                    'value' => $byName->get($n)['total_score'] ?? null,
+                    'fail' => ReportTraitService::isFailGrade($byName->get($n)['grade'] ?? null),
+                ])->all(),
                 'grand_total' => $result['grand_total'] ?? null,
                 'average' => $result['overall_average'] ?? null,
                 'position' => $result['overall_position'] ?? null,
@@ -68,7 +73,7 @@ class BroadsheetController extends Controller
 
         // Class average per subject (only students who have a score in it).
         $subjectAverages = $subjectNames->map(function ($n, $i) use ($rows) {
-            $vals = $rows->pluck('scores.'.$i)->filter(fn ($v) => $v !== null);
+            $vals = $rows->pluck('scores.'.$i.'.value')->filter(fn ($v) => $v !== null);
 
             return $vals->isEmpty() ? null : round($vals->avg(), 1);
         })->all();

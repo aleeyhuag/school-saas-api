@@ -12,13 +12,14 @@
     @endphp
     <style>
         @include('reports._card-base')
-        .tick { text-align: center; font-size: 12px; color: {{ $accent }}; font-weight: bold; }
+        table.grid td.tick { text-align: center; font-size: 12px; color: {{ $accent }}; font-weight: bold; padding-top: 0; padding-bottom: 0; }
         .summary-table { width: 100%; margin-bottom: 12px; }
         .summary-box { border: 1px solid #ccc; padding: 7px 10px; width: 32%; background: {{ $soft }}; }
         .summary-box .label { font-size: 9px; color: #555; text-transform: uppercase; }
         .summary-box .value { font-size: 15px; font-weight: bold; color: {{ $accent }}; }
-        .sign-table { width: 100%; margin-top: 26px; }
+        .sign-table { width: 100%; margin-top: 14px; }
         .sign-table td { width: 45%; border-top: 1px solid #888; padding-top: 3px; font-size: 9px; color: #555; text-align: center; }
+        @include('reports._card-fit')
     </style>
 </head>
 <body>
@@ -38,14 +39,15 @@
         </thead>
         <tbody>
             @forelse($result['subjects'] as $s)
+                @php $failed = \App\Services\ReportTraitService::isFailGrade($s['grade'] ?? null); @endphp
                 <tr>
                     <td>{{ $s['subject_name'] }}</td>
                     @foreach($components as $component)
                         <td class="num">{{ ($s[$component['key']]['score'] ?? null) === null ? '—' : $s[$component['key']]['weighted'] }}</td>
                     @endforeach
-                    <td class="num"><strong>{{ $s['total_score'] }}</strong></td>
-                    <td class="num">{{ $s['grade'] ?? '—' }}</td>
-                    <td>{{ $remarks->get($s['grade'] ?? '') ?? ($s['teacher_comment'] ?? '—') }}</td>
+                    <td class="num{{ $failed ? ' fail' : '' }}"><strong>{{ $s['total_score'] }}</strong></td>
+                    <td class="num{{ $failed ? ' fail' : '' }}">{{ $s['grade'] ?? '—' }}</td>
+                    <td class="{{ $failed ? 'fail' : '' }}">{{ $remarks->get($s['grade'] ?? '') ?? ($s['teacher_comment'] ?? '—') }}</td>
                 </tr>
             @empty
                 <tr><td colspan="{{ 4 + count($components) }}">No scores entered for this term yet.</td></tr>
@@ -134,6 +136,11 @@
     </table>
 
     <table class="sign-table">
+        <tr>
+            <td style="border-top: 0;"></td>
+            <td style="width: 10%; border-top: 0;"></td>
+            <td style="border-top: 0; vertical-align: bottom;">@include('reports._signature-image')</td>
+        </tr>
         <tr>
             <td>Class Teacher's signature</td>
             <td style="width: 10%; border-top: 0;"></td>

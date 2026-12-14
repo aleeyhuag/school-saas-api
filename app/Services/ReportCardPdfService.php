@@ -27,6 +27,9 @@ class ReportCardPdfService
     /** School logos already converted for embedding — reused for every card in a class bundle. */
     protected array $logoCache = [];
 
+    /** Principal signatures, likewise (Patch 15). */
+    protected array $signatureCache = [];
+
     /**
      * $prefetch lets a caller that builds many cards (the class bundle) hand in what it
      * already loaded once for the whole class, instead of this method re-querying it
@@ -66,10 +69,15 @@ class ReportCardPdfService
             ? $prefetch['traits']
             : $this->traits->groupsForStudent($schoolId, $studentId, $termId);
 
+        $gradeKey = $this->traits->gradeKeyFor($schoolId);
+        // Shrinks the card just enough to stay on one A4 page (see ReportTraitService::densityFor).
+        $density = $this->traits->densityFor($template, $result, $traitGroups, $principalComment ? (string) $principalComment : null, (bool) $isApproved);
+
         return Pdf::loadView($this->traits->viewFor($template), [
             'student' => $student,
             'school' => $student->school,
             'schoolLogoDataUri' => $this->cachedLogo($student->school),
+            'signature' => $this->cachedSignature($student->school),
             'term' => $term,
             'result' => $result,
             'attendance' => $attendance,
@@ -77,8 +85,28 @@ class ReportCardPdfService
             'principalComment' => $principalComment,
             'traitGroups' => $traitGroups,
             'ratingScale' => ReportTraitService::RATING_SCALE,
-            'gradeKey' => $this->traits->gradeKeyFor($schoolId),
+            'gradeKey' => $gradeKey,
+            'density' => $density,
         ])->setPaper('a4', 'portrait');
+    }
+
+    /**
+     * The principal's signature (the same image printed on ID cards), ready to embed:
+     * ['uri' => data URI, 'width' => px, 'height' => px], or null when none is uploaded
+     * or it can't be read — the card then simply shows a blank signature line.
+     */
+    protected function cachedSignature($school): ?array
+    {
+        $key = $school->id;
+        if (! array_key_exists($key, $this->signatureCache)) {
+            $uri = $this->publicImageDataUri($school->principal_signature_path ?? null, 500);
+            $size = $uri ? @getimagesizefromstring((string) base64_decode(substr($uri, strpos($uri, ',') + 1))) : false;
+            $this->signatureCache[$key] = ($uri && $size && $size[0] > 0 && $size[1] > 0)
+                ? ['uri' => $uri, 'width' => (int) $size[0], 'height' => (int) $size[1]]
+                : null;
+        }
+
+        return $this->signatureCache[$key];
     }
 
     protected function cachedLogo($school): ?string
@@ -101,7 +129,12 @@ class ReportCardPdfService
      */
     protected function schoolLogoDataUri($school): ?string
     {
-        $path = $school->logo_path ?? null;
+        return $this->publicImageDataUri($school->logo_path ?? null, 900);
+    }
+
+    /** Reads an image from the public disk and returns it as a data URI DomPDF can embed (see above). */
+    protected function publicImageDataUri(?string $path, int $max): ?string
+    {
         if (! $path) {
             return null;
         }
@@ -141,7 +174,6 @@ class ReportCardPdfService
 
             $width = imagesx($source);
             $height = imagesy($source);
-            $max = 900;
             $scale = min(1, $max / max($width, $height));
             $targetWidth = max(1, (int) round($width * $scale));
             $targetHeight = max(1, (int) round($height * $scale));
