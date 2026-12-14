@@ -3,11 +3,11 @@
 namespace App\Http\Controllers\Api\Grading;
 
 use App\Http\Controllers\Controller;
+use App\Models\ResultPublishNotice;
 use App\Models\Student;
 use App\Models\TeacherAssignment;
 use App\Models\Term;
 use App\Models\TermResultApproval;
-use App\Notifications\ResultPublishedNotification;
 use App\Services\ResultService;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Validation\Rule;
@@ -194,32 +194,23 @@ class ResultController extends Controller
             ['approved_by' => $user->id, 'approved_at' => now()]
         );
 
-        $this->notifyFamilies($schoolClassId, $termId, $user->school->name);
+        // Tell families — but in the background, and only the FIRST time (re-approving just
+        // refreshes the timestamp). Emailing every student and guardian inside this request
+        // is what used to make Approve time out; the scheduler now sends them
+        // (php artisan results:send-publish-notices).
+        if (! $existing) {
+            ResultPublishNotice::create([
+                'school_id' => $user->school_id,
+                'school_class_id' => $schoolClassId,
+                'term_id' => $termId,
+                'school_name' => $user->school->name,
+            ]);
+        }
 
         return response()->json([
             'message' => 'Results approved and published to parents/students.',
             'approval' => $approval,
         ]);
-    }
-
-    /**
-     * Once results are approved, let every affected student and
-     * their guardians know — otherwise the only way to find out is
-     * to happen to log back in and check.
-     */
-    protected function notifyFamilies(int $schoolClassId, int $termId, string $schoolName): void
-    {
-        $termName = Term::find($termId)?->name ?? 'This term\'s';
-
-        Student::where('school_class_id', $schoolClassId)
-            ->with(['user', 'guardians'])
-            ->get()
-            ->each(function ($student) use ($termName, $schoolName) {
-                $notification = new ResultPublishedNotification($student->full_name, $termName, $schoolName);
-
-                $student->user?->notify($notification);
-                $student->guardians->each(fn ($guardian) => $guardian->notify($notification));
-            });
     }
 
     /**

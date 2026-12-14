@@ -18,6 +18,10 @@ Schedule::command('billing:process-lifecycle')->dailyAt('06:00');
 // worker happens to run was the cause of campaigns remaining stuck.
 Schedule::command('marketing:release-batch --batch=10')->everyFiveMinutes();
 
+// "Results published" emails for newly approved classes. Sent here, in small batches,
+// so the class teacher's Approve button returns instantly instead of waiting on every email.
+Schedule::command('results:send-publish-notices --limit=3')->everyFiveMinutes()->withoutOverlapping();
+
 // Principal attendance alert after the normal school day. The scheduler
 // runs in UTC on the backend, so explicitly use Lagos time here.
 Schedule::command('attendance:notify-unmarked')->dailyAt('16:00')->timezone('Africa/Lagos');
