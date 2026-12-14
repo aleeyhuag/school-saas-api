@@ -141,7 +141,7 @@ class ReportTraitService
      * normal fits up to ~10 subjects (Tick-style ~8), compact ~20, tight ~30,
      * each with the default 14 skills items, a principal's remark and some long comments.
      */
-    public function densityFor(string $template, array $result, array $traitGroups, ?string $principalRemark, bool $approved): string
+    public function densityFor(string $template, array $result, array $traitGroups, ?string $principalRemark, bool $approved, bool $hasPhoto = false): string
     {
         // Roughly how many characters of a teacher comment fit on one line in each style.
         // The Tick-style card prints the grade's remark word instead of the comment.
@@ -168,6 +168,9 @@ class ReportTraitService
         }
         if (! $approved) {
             $estimate += 32;
+        }
+        if ($hasPhoto) {
+            $estimate += 20; // the photo makes the header taller than the logo alone
         }
         // Fixed blocks each style prints below the table (measured on the real renderer).
         $estimate += match ($template) {

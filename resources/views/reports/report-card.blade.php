@@ -59,6 +59,9 @@
                     @if($school->email) &middot; {{ $school->email }} @endif
                 </div>
             </td>
+            @if(!empty($studentPhoto))
+                <td style="width: 64px; text-align: right;">@include('reports._student-photo')</td>
+            @endif
         </tr>
     </table>
 

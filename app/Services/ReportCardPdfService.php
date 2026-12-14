@@ -7,6 +7,8 @@ use App\Models\Student;
 use App\Models\Term;
 use App\Models\TermResultApproval;
 use Barryvdh\DomPDF\Facade\Pdf;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 
 /**
@@ -71,13 +73,16 @@ class ReportCardPdfService
 
         $gradeKey = $this->traits->gradeKeyFor($schoolId);
         // Shrinks the card just enough to stay on one A4 page (see ReportTraitService::densityFor).
-        $density = $this->traits->densityFor($template, $result, $traitGroups, $principalComment ? (string) $principalComment : null, (bool) $isApproved);
+        // Patch 17: the student's passport-style photo, printed top-right (omitted when there is none).
+        $studentPhoto = $this->studentPhotoDataUri($student);
+        $density = $this->traits->densityFor($template, $result, $traitGroups, $principalComment ? (string) $principalComment : null, (bool) $isApproved, $studentPhoto !== null);
 
         return Pdf::loadView($this->traits->viewFor($template), [
             'student' => $student,
             'school' => $student->school,
             'schoolLogoDataUri' => $this->cachedLogo($student->school),
             'signature' => $this->cachedSignature($student->school),
+            'studentPhoto' => $studentPhoto,
             'term' => $term,
             'result' => $result,
             'attendance' => $attendance,
@@ -107,6 +112,97 @@ class ReportCardPdfService
         }
 
         return $this->signatureCache[$key];
+    }
+
+    /**
+     * The student's photo, cropped to a 4:5 portrait and shrunk to a small JPEG so it adds only a
+     * few KB to each PDF. Student photos live on the private disk (older ones on public).
+     * The processed copy is cached for a few days — a whole class of cards re-reads the same
+     * photos, and every read is a round trip to cloud storage. A new upload gets a new
+     * path / updated_at, so it is picked up automatically. Returns null if there is no photo
+     * or it can't be read: the card is then simply printed without one.
+     */
+    protected function studentPhotoDataUri($student): ?string
+    {
+        $path = $student->photo_path ?? null;
+        if (! $path) {
+            return null;
+        }
+
+        $key = 'report-card-photo:'.md5($path.'|'.($student->updated_at?->timestamp ?? 0));
+
+        return Cache::remember($key, now()->addDays(3), function () use ($path) {
+            foreach (['private', 'public'] as $diskName) {
+                try {
+                    $bytes = Storage::disk($diskName)->get($path);
+                    if (! $bytes) {
+                        continue;
+                    }
+                    $uri = $this->portraitJpegDataUri($bytes, 224, 280);
+                    if ($uri) {
+                        return $uri;
+                    }
+                } catch (\Throwable $e) {
+                    Log::warning('Could not read a student photo for the report card', [
+                        'disk' => $diskName, 'path' => $path, 'error' => $e->getMessage(),
+                    ]);
+                }
+            }
+
+            return null;
+        });
+    }
+
+    /** Centre-crops (keeping the top, so heads aren't cut off) to the given ratio and returns a JPEG data URI. */
+    protected function portraitJpegDataUri(string $bytes, int $width, int $height): ?string
+    {
+        if (! function_exists('imagecreatefromstring')) {
+            // Without GD only a ready-made JPEG can be embedded as is.
+            $info = @getimagesizefromstring($bytes);
+
+            return ($info && ($info['mime'] ?? '') === 'image/jpeg') ? 'data:image/jpeg;base64,'.base64_encode($bytes) : null;
+        }
+
+        $source = @imagecreatefromstring($bytes);
+        if ($source === false) {
+            return null;
+        }
+
+        try {
+            $sw = imagesx($source);
+            $sh = imagesy($source);
+            if ($sw < 1 || $sh < 1) {
+                return null;
+            }
+
+            $target = $width / $height;
+            $cropW = $sw;
+            $cropH = $sh;
+            $cropX = 0;
+            $cropY = 0;
+            if (($sw / $sh) > $target) {            // too wide: trim the sides equally
+                $cropW = (int) round($sh * $target);
+                $cropX = (int) floor(($sw - $cropW) / 2);
+            } else {                                // too tall: trim mostly from the bottom
+                $cropH = (int) round($sw / $target);
+                $cropY = (int) floor(($sh - $cropH) * 0.2);
+            }
+
+            $canvas = imagecreatetruecolor($width, $height);
+            imagefill($canvas, 0, 0, imagecolorallocate($canvas, 255, 255, 255));
+            imagecopyresampled($canvas, $source, 0, 0, $cropX, $cropY, $width, $height, $cropW, $cropH);
+
+            ob_start();
+            imagejpeg($canvas, null, 85);
+            $jpeg = ob_get_clean();
+            imagedestroy($canvas);
+
+            return $jpeg ? 'data:image/jpeg;base64,'.base64_encode($jpeg) : null;
+        } catch (\Throwable $e) {
+            return null;
+        } finally {
+            imagedestroy($source);
+        }
     }
 
     protected function cachedLogo($school): ?string
