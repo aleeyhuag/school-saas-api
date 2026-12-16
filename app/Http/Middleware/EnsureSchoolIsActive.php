@@ -6,6 +6,7 @@ use App\Models\School;
 use App\Services\SubscriptionService;
 use Closure;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Symfony\Component\HttpFoundation\Response;
 
 /**
@@ -23,6 +24,17 @@ class EnsureSchoolIsActive
     public function handle(Request $request, Closure $next): Response
     {
         $user = $request->user();
+
+        // Patch 18: an ACTIVE school's status is remembered for 60 seconds. This check ran on every
+        // request and cost two database round trips (the school, then its subscription) each time.
+        // Only the "active" answer is cached, so a locked school is always re-checked live and a
+        // school that has just paid is let back in immediately; a school being switched off
+        // takes effect within a minute.
+        $gateKey = $user?->school_id ? 'school-gate-active:'.$user->school_id : null;
+
+        if ($gateKey && Cache::get($gateKey) === true) {
+            return $next($request);
+        }
 
         if ($user && $user->school_id) {
             $school = School::where('id', $user->school_id)
@@ -52,6 +64,10 @@ class EnsureSchoolIsActive
                     ], 403);
                 }
             }
+        }
+
+        if ($gateKey && isset($school) && $school && $school->is_active !== false) {
+            Cache::put($gateKey, true, 60);
         }
 
         return $next($request);

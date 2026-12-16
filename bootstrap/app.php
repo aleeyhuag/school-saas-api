@@ -28,6 +28,7 @@ return Application::configure(basePath: dirname(__DIR__))
         // for unauthenticated requests) across the whole API. The
         // auth routes above have their own tighter limits on top of
         // this for the specific endpoints worth throttling harder.
+        $middleware->prepend(\App\Http\Middleware\ServerTiming::class); // Patch 18: shows where request time goes
         $middleware->throttleApi();
         $middleware->append(\App\Http\Middleware\AuditApiRequests::class);
 
