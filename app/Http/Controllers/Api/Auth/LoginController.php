@@ -7,11 +7,10 @@ use App\Models\Student;
 use App\Models\User;
 use Illuminate\Support\Facades\Hash;
 use App\Services\AuditLogService;
-use App\Services\AuthPayloadService;
 use App\Services\SubscriptionService;
 use Illuminate\Validation\ValidationException;
 class LoginController extends Controller {
-    public function __invoke(LoginRequest $request, AuditLogService $auditLogs, SubscriptionService $subscriptionService, AuthPayloadService $authPayload) {
+    public function __invoke(LoginRequest $request, AuditLogService $auditLogs, SubscriptionService $subscriptionService) {
         $v=$request->validated(); $identifier=trim($v['email']);
         if(str_contains($identifier,'@')){
             $candidates=User::where('email',strtolower($identifier))->with('school')->get();
@@ -42,12 +41,8 @@ class LoginController extends Controller {
             }
             if($isBlocked){$messages=['trial_expired'=>'Your free trial has ended. Subscribe to keep access.','subscription_expired'=>'Your subscription has lapsed. Renew to regain access.']; throw ValidationException::withMessages(['email'=>[$messages[$school->deactivation_reason]??'Your school has been disabled. Please contact your proprietor or principal.']]);}
         }
-        // Patch 18: passwords created before the hashing cost was lowered are quietly re-saved at the
-        // current cost on their next successful login (a one-time extra write per user). Never blocks login.
-        try { if(Hash::needsRehash($user->password)) { $user->forceFill(['password'=>$v['password']])->save(); } } catch(\Throwable $e) { report($e); }
         $token=$user->createToken($v['device_name']??$request->userAgent()??'unknown-device')->plainTextToken;
         if($user->school_id) $auditLogs->record($request,'login','User logged in successfully.',['role'=>$user->getRoleNames()->values()->all()]);
-        // Same payload as /auth/me, so the app can skip its follow-up request after login.
-        return response()->json(array_merge($authPayload->forUser($user),['token'=>$token]));
+        return response()->json(['user'=>$user->only(['id','name','email','school_id','status']),'roles'=>$user->getRoleNames(),'token'=>$token,'billing_locked'=>(bool)$isBillingLock]);
     }
 }
